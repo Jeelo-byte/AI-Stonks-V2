@@ -1,0 +1,7 @@
+{
+    "auto_run": false,
+    "rl_train_steps": "5000000",
+    "rl_fine_tune_steps": "10000",
+    "pt_hours": "8.0",
+    "pt_interval": "60"
+}

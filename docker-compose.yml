@@ -1,0 +1,88 @@
+version: "3.9"
+
+# ============================================================
+# FinRL-X Docker Compose Orchestration
+# Services: Redis cache | LLM Analyst | RL Trader
+# Start all with:  docker-compose up
+# ============================================================
+
+services:
+
+  # ----------------------------------------------------------
+  # 1. In-memory sentiment cache
+  # ----------------------------------------------------------
+  redis:
+    image: redis:7-alpine
+    container_name: finrlx_redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    command: redis-server --appendonly yes
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ----------------------------------------------------------
+  # 2. LLM Analyst Container
+  #    Runs the ensemble sentiment engine asynchronously.
+  #    Writes scores to Redis so the RL Trader can read them.
+  # ----------------------------------------------------------
+  llm_analyst:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: finrlx_analyst
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+      - OPENROUTER_API_KEY=${OPENROUTER_API_KEY}
+      - LLM_BASE_URL=${LLM_BASE_URL}
+      - LLM_PRIMARY_MODEL=${LLM_PRIMARY_MODEL}
+      - LLM_SECONDARY_MODEL=${LLM_SECONDARY_MODEL}
+      - LLM_TERTIARY_MODEL=${LLM_TERTIARY_MODEL}
+      - TIINGO_API_KEY=${TIINGO_API_KEY}
+      - ALPHA_VANTAGE_API_KEY=${ALPHA_VANTAGE_API_KEY}
+    volumes:
+      - ./data:/app/data
+      - ./logs:/app/logs
+    command: python -m src.llm_ensemble --daemon
+    env_file:
+      - .env
+
+  # ----------------------------------------------------------
+  # 3. RL Trader Container
+  #    Reads latest sentiment from Redis and executes training
+  #    or paper-trading simulation.
+  # ----------------------------------------------------------
+  rl_trader:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: finrlx_trader
+    restart: unless-stopped
+    depends_on:
+      - redis
+      - llm_analyst
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+      - ALPACA_API_KEY=${ALPACA_API_KEY}
+      - ALPACA_SECRET_KEY=${ALPACA_SECRET_KEY}
+      - ALPACA_BASE_URL=${ALPACA_BASE_URL}
+      - TRAINING_TICKERS=${TRAINING_TICKERS}
+    volumes:
+      - ./data:/app/data
+      - ./models:/app/models
+      - ./logs:/app/logs
+    command: python auto_train_loop.py
+    env_file:
+      - .env
+
+volumes:
+  redis_data:
